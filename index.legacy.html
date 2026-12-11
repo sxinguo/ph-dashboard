@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product Hunt 每日上新看板</title>
+<style>
+:root {
+  color-scheme: light;
+  --page:    #f9f9f7;
+  --surface: #fcfcfb;
+  --ink:     #0b0b0b;
+  --ink-2:   #52514e;
+  --muted:   #898781;
+  --grid:    #e1e0d9;
+  --axis:    #c3c2b7;
+  --ring:    rgba(11,11,11,0.10);
+  --hover:   rgba(11,11,11,0.04);
+  --s1:      #2a78d6;  /* 产品票数 */
+  --s2:      #eb6834;  /* 话题产品数 */
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page:    #0d0d0d;
+    --surface: #1a1a19;
+    --ink:     #ffffff;
+    --ink-2:   #c3c2b7;
+    --muted:   #898781;
+    --grid:    #2c2c2a;
+    --axis:    #383835;
+    --ring:    rgba(255,255,255,0.10);
+    --hover:   rgba(255,255,255,0.06);
+    --s1:      #3987e5;
+    --s2:      #d95926;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page:    #0d0d0d;
+  --surface: #1a1a19;
+  --ink:     #ffffff;
+  --ink-2:   #c3c2b7;
+  --muted:   #898781;
+  --grid:    #2c2c2a;
+  --axis:    #383835;
+  --ring:    rgba(255,255,255,0.10);
+  --hover:   rgba(255,255,255,0.06);
+  --s1:      #3987e5;
+  --s2:      #d95926;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+
+/* ── 头部 ── */
+header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+header .spacer { flex: 1; }
+.theme-btn {
+  border: 1px solid var(--ring); background: var(--surface); color: var(--ink-2);
+  border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer;
+}
+.theme-btn:hover { background: var(--hover); }
+
+/* ── 过滤行 ── */
+.filters { display: flex; gap: 10px; align-items: center; margin: 16px 0; flex-wrap: wrap; }
+.filters input, .filters select {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--ring);
+  border-radius: 8px; padding: 7px 12px; font: inherit; outline: none;
+}
+.filters input { width: 260px; }
+.filters input:focus, .filters select:focus { border-color: var(--axis); }
+.filters .count { color: var(--muted); font-size: 13px; }
+
+/* ── 卡片 ── */
+.card {
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 12px;
+  padding: 18px 20px; margin-bottom: 16px;
+}
+.card h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+.card .desc { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+.zh { color: var(--s2); font-size: 14px; margin-top: 3px; line-height: 1.4; }
+
+/* ── KPI 行 ── */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+@media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+.tile .label { color: var(--ink-2); font-size: 13px; }
+.tile .value { font-size: 30px; font-weight: 600; margin-top: 4px; }
+.tile .note  { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+/* ── 双图 ── */
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; } }
+
+/* ── 条形图 ── */
+.bar-row {
+  display: grid; grid-template-columns: 150px 1fr 52px; align-items: center;
+  gap: 10px; min-height: 28px; border-radius: 6px; cursor: default;
+}
+.bar-row:hover, .bar-row:focus { background: var(--hover); outline: none; }
+.bar-label {
+  color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-align: right; font-size: 13px;
+}
+.bar-track { height: 18px; border-left: 1px solid var(--axis); }
+.bar-fill { height: 18px; width: 0; border-radius: 0 4px 4px 0; }
+.bar-row:hover .bar-fill, .bar-row:focus .bar-fill { filter: brightness(1.12); }
+.bar-val { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 13px; }
+.empty { color: var(--muted); padding: 12px 0; }
+
+/* ── 表格 ── */
+table { width: 100%; border-collapse: collapse; }
+th {
+  text-align: left; color: var(--muted); font-size: 12px; font-weight: 500;
+  border-bottom: 1px solid var(--grid); padding: 8px 10px; cursor: pointer;
+  user-select: none; white-space: nowrap;
+}
+th.num, td.num { text-align: right; }
+th:hover { color: var(--ink-2); }
+td {
+  border-bottom: 1px solid var(--grid); padding: 9px 10px; vertical-align: top;
+  font-size: 13px;
+}
+td.num { font-variant-numeric: tabular-nums; }
+td .name { font-weight: 600; }
+td .tagline { color: var(--ink-2); }
+td .topics { color: var(--muted); font-size: 12px; }
+td a { color: var(--s1); text-decoration: none; }
+td a:hover { text-decoration: underline; }
+tr:hover td { background: var(--hover); }
+
+/* ── 悬浮提示 ── */
+#tip {
+  position: fixed; z-index: 10; display: none; max-width: 320px;
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 10px;
+  padding: 10px 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); pointer-events: none;
+}
+#tip .t-name { font-weight: 600; margin-bottom: 2px; }
+#tip .t-row { display: flex; align-items: baseline; gap: 8px; }
+#tip .t-key { width: 12px; height: 2px; flex: none; align-self: center; }
+#tip .t-val { font-weight: 600; }
+#tip .t-lab { color: var(--muted); }
+#tip .t-sub { color: var(--ink-2); font-size: 12px; margin-top: 4px; }
+
+footer { color: var(--muted); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Product Hunt 每日上新看板</h1>
+      <div class="sub" id="sub">加载中…</div>
+    </div>
+    <div class="spacer"></div>
+    <button class="theme-btn" id="theme" title="切换深浅色">深/浅色</button>
+  </header>
+
+  <div class="filters">
+    <input id="q" type="search" placeholder="搜产品名 / 简介 / 话题…">
+    <select id="topic"><option value="__all__">全部话题</option></select>
+    <span class="count" id="count"></span>
+  </div>
+
+  <div class="card"><div class="kpis" id="kpis"></div></div>
+
+  <div class="charts">
+    <div class="card">
+      <h2>产品票数 TOP 15</h2>
+      <div class="desc">按票数排序，悬停查看详情</div>
+      <div id="chart-products"></div>
+    </div>
+    <div class="card">
+      <h2>话题产品数 TOP 10</h2>
+      <div class="desc">按产品所属话题计数</div>
+      <div id="chart-topics"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+      全部产品
+      <span style="display:flex;align-items:center;gap:10px">
+        <span id="zh-status" style="color:var(--muted);font-size:12px"></span>
+        <button class="theme-btn" id="zh-btn" title="简介列显示中文翻译，结果缓存在本地">翻译中文</button>
+      </span>
+    </h2>
+    <div class="desc">点表头排序</div>
+    <div style="overflow-x:auto">
+      <table id="table">
+        <thead><tr>
+          <th data-key="_rank">#</th>
+          <th data-key="name">产品</th>
+          <th>简介</th>
+          <th>话题</th>
+          <th class="num" data-key="votesCount">票数</th>
+          <th class="num" data-key="commentsCount">评论</th>
+          <th>链接</th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>数据来自 Product Hunt API v2（榜单日界 UTC，= 北京当天 08:00 ～ 次日 08:00，每天 8:05 定时抓前一天完整数据） · 更新流程：python ph_daily.py → build_data.py → 刷新本页</footer>
+</div>
+<div id="tip"></div>
+
+<script src="data.js"></script>
+<script>
+"use strict";
+const DATA = window.PH_DATA || null;
+const $ = id => document.getElementById(id);
+const state = { q: "", topic: "__all__", sortKey: "votesCount", sortDir: -1, zh: false };
+
+/* ── 简介中文翻译（MyMemory 免费接口，国内可直连、无需密钥；结果缓存 localStorage） ── */
+const ZH_CACHE_KEY = "ph_zh_v1";
+const zhMap = new Map(Object.entries(JSON.parse(localStorage.getItem(ZH_CACHE_KEY) || "{}")));
+let zhLoading = false;
+const saveZh = () => localStorage.setItem(ZH_CACHE_KEY, JSON.stringify(Object.fromEntries(zhMap)));
+
+async function mmTranslate(text) {
+  const url = "https://api.mymemory.translated.net/get?langpair=en|zh-CN&q=" + encodeURIComponent(text);
+  const d = await (await fetch(url)).json();
+  const t = d && d.responseData && d.responseData.translatedText;
+  if (d.responseStatus === 200 && t && !/MYMEMORY WARNING/i.test(t)) return t;
+  throw new Error(t || "translate failed");
+}
+
+$("zh-btn").onclick = async () => {
+  if (!DATA || !DATA.posts) return;
+  if (state.zh) { state.zh = false; $("zh-btn").textContent = "翻译中文"; render(); return; }
+  const missing = [...new Set(DATA.posts.map(p => (p.tagline || "").trim()).filter(t => t && !zhMap.has(t)))];
+  if (missing.length && !zhLoading) {
+    zhLoading = true;
+    $("zh-btn").textContent = "翻译中…";
+    $("zh-status").textContent = "";
+    let fail = 0;
+    for (let i = 0; i < missing.length; i += 6) {          // 6 个并发，34 条约 5 秒
+      await Promise.all(missing.slice(i, i + 6).map(async t => {
+        try { zhMap.set(t, await mmTranslate(t)); } catch { fail++; }
+      }));
+    }
+    saveZh();
+    zhLoading = false;
+    if (fail === missing.length && fail > 0) {              // 全部失败才算失败
+      $("zh-btn").textContent = "翻译中文";
+      $("zh-status").textContent = "翻译服务不可用，稍后重试";
+      setTimeout(() => { $("zh-status").textContent = ""; }, 5000);
+      return;
+    }
+    if (fail) $("zh-status").textContent = fail + " 条未翻译成功";
+  }
+  state.zh = true;
+  $("zh-btn").textContent = "隐藏中文";
+  render();
+};
+const themes = JSON.parse(localStorage.getItem("ph-theme") || "null");
+if (themes) document.documentElement.dataset.theme = themes;
+
+$("theme").onclick = () => {
+  const cur = document.documentElement.dataset.theme;
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("ph-theme", JSON.stringify(next));
+};
+
+const postTopics = p => (p.topics && p.topics.nodes ? p.topics.nodes.map(t => t.name) : []);
+
+function filtered() {
+  if (!DATA || !DATA.posts) return [];
+  const q = state.q.toLowerCase();
+  return DATA.posts.filter(p => {
+    if (state.topic !== "__all__" && !postTopics(p).includes(state.topic)) return false;
+    if (!q) return true;
+    const zh = zhMap.get((p.tagline || "").trim()) || "";
+    return (p.name + " " + p.tagline + " " + postTopics(p).join(" ") + " " + zh).toLowerCase().includes(q);
+  });
+}
+
+/* ── 话题下拉 ── */
+function buildTopicSelect(posts) {
+  const counts = new Map();
+  posts.forEach(p => postTopics(p).forEach(t => counts.set(t, (counts.get(t) || 0) + 1)));
+  const sel = $("topic"), cur = state.topic;
+  sel.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "__all__"; all.textContent = "全部话题";
+  sel.appendChild(all);
+  [...counts.entries()].sort((a, b) => b[1] - a[1]).forEach(([t, c]) => {
+    const o = document.createElement("option");
+    o.value = t; o.textContent = t + " (" + c + ")";
+    sel.appendChild(o);
+  });
+  sel.value = counts.has(cur) || cur === "__all__" ? cur : "__all__";
+  state.topic = sel.value;
+}
+$("topic").onchange = e => { state.topic = e.target.value; render(); };
+$("q").oninput = e => { state.q = e.target.value.trim(); render(); };
+
+/* ── 悬浮提示（textContent，防注入） ── */
+const tip = $("tip");
+function showTip(htmlBuilder, x, y) {
+  tip.innerHTML = "";
+  htmlBuilder(tip);
+  tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, innerWidth - r.width - 12) + "px";
+  tip.style.top  = Math.min(y + 14, innerHeight - r.height - 12) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function productTip(tipEl, p) {
+  const n = document.createElement("div"); n.className = "t-name"; n.textContent = p.name; tipEl.appendChild(n);
+  const row = document.createElement("div"); row.className = "t-row";
+  const key = document.createElement("span"); key.className = "t-key";
+  key.style.background = "var(--s1)";
+  const val = document.createElement("span"); val.className = "t-val"; val.textContent = p.votesCount + " 票";
+  const lab = document.createElement("span"); lab.className = "t-lab"; lab.textContent = p.commentsCount + " 评论";
+  row.append(key, val, lab); tipEl.appendChild(row);
+  const sub = document.createElement("div"); sub.className = "t-sub"; sub.textContent = p.tagline || ""; tipEl.appendChild(sub);
+  const tp = document.createElement("div"); tp.className = "t-sub"; tp.textContent = postTopics(p).join(" / "); tipEl.appendChild(tp);
+}
+
+/* ── 条形图 ── */
+function barChart(el, rows, colorVar, tipFn) {
+  el.innerHTML = "";
+  if (!rows.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "无匹配数据"; el.appendChild(d); return; }
+  const max = rows[0][1];
+  rows.forEach(([label, value, payload]) => {
+    const row = document.createElement("div"); row.className = "bar-row"; row.tabIndex = 0;
+    const lab = document.createElement("div"); lab.className = "bar-label"; lab.textContent = label; lab.title = label;
+    const track = document.createElement("div"); track.className = "bar-track";
+    const fill = document.createElement("div"); fill.className = "bar-fill";
+    fill.style.background = "var(" + colorVar + ")";
+    fill.style.width = Math.max(2, value / max * 100) + "%";
+    track.appendChild(fill);
+    const val = document.createElement("div"); val.className = "bar-val"; val.textContent = value.toLocaleString("en-US");
+    row.append(lab, track, val);
+    const ev = e => { const { clientX: x, clientY: y } = e.touches ? e.touches[0] : e; showTip(t => tipFn(t, payload), x, y); };
+    row.addEventListener("pointermove", ev);
+    row.addEventListener("focus", ev);
+    row.addEventListener("pointerleave", hideTip);
+    row.addEventListener("blur", hideTip);
+    el.appendChild(row);
+  });
+}
+
+/* ── KPI ── */
+function kpis(posts) {
+  const el = $("kpis"); el.innerHTML = "";
+  const totalVotes = posts.reduce((s, p) => s + p.votesCount, 0);
+  const totalComments = posts.reduce((s, p) => s + (p.commentsCount || 0), 0);
+  const top = posts.reduce((m, p) => Math.max(m, p.votesCount), 0);
+  const tiles = [
+    ["上榜产品数", posts.length, DATA && DATA.total > posts.length ? "当日共 " + DATA.total : ""],
+    ["总票数", totalVotes, ""],
+    ["最高单产品票数", top, ""],
+    ["总评论数", totalComments, ""],
+  ];
+  tiles.forEach(([label, value, note]) => {
+    const t = document.createElement("div"); t.className = "tile";
+    const l = document.createElement("div"); l.className = "label"; l.textContent = label;
+    const v = document.createElement("div"); v.className = "value"; v.textContent = value.toLocaleString("en-US");
+    t.append(l, v);
+    if (note) { const n = document.createElement("div"); n.className = "note"; n.textContent = note; t.appendChild(n); }
+    el.appendChild(t);
+  });
+}
+
+/* ── 表格 ── */
+function host(u) { try { return new URL(u).host; } catch { return null; } }
+function table(posts) {
+  const tbody = $("tbody"); tbody.innerHTML = "";
+  const key = state.sortKey, dir = state.sortDir;
+  const sorted = [...posts].sort((a, b) => {
+    if (key === "name") return dir * a.name.localeCompare(b.name);
+    return dir * ((a[key] || 0) - (b[key] || 0));
+  });
+  sorted.forEach((p, i) => {
+    const tr = document.createElement("tr");
+    const c = (cls, text) => { const td = document.createElement("td"); if (cls) td.className = cls; td.textContent = text; return td; };
+    tr.appendChild(c("num", i + 1));
+    const tdName = document.createElement("td");
+    const nm = document.createElement("div"); nm.className = "name"; nm.textContent = p.name; tdName.appendChild(nm);
+    tr.appendChild(tdName);
+    const tdTag = document.createElement("td");
+    tdTag.textContent = p.tagline || "";
+    const zhLine = state.zh ? zhMap.get((p.tagline || "").trim()) : null;
+    if (zhLine) { const z = document.createElement("div"); z.className = "zh"; z.textContent = zhLine; tdTag.appendChild(z); }
+    tr.appendChild(tdTag);
+    tr.appendChild(c("", postTopics(p).join(" / ")));
+    tr.appendChild(c("num", p.votesCount));
+    tr.appendChild(c("num", p.commentsCount || 0));
+    const tdLink = document.createElement("td");
+    const h = host(p.real_website || "");
+    if (h) { const a = document.createElement("a"); a.href = p.real_website; a.target = "_blank"; a.rel = "noreferrer"; a.textContent = h; tdLink.appendChild(a); }
+    else if (p.website) { const a = document.createElement("a"); a.href = p.website; a.target = "_blank"; a.rel = "noreferrer"; a.textContent = "官网↗"; tdLink.appendChild(a); }
+    const sep = document.createElement("span"); sep.textContent = (h || p.website) ? " · " : ""; tdLink.appendChild(sep);
+    const a2 = document.createElement("a"); a2.href = p.url; a2.target = "_blank"; a2.rel = "noreferrer"; a2.textContent = "PH"; tdLink.appendChild(a2);
+    tr.appendChild(tdLink);
+    tbody.appendChild(tr);
+  });
+}
+
+document.querySelectorAll("th[data-key]").forEach(th => {
+  th.onclick = () => {
+    const k = th.dataset.key;
+    if (state.sortKey === k) state.sortDir *= -1;
+    else { state.sortKey = k; state.sortDir = k === "name" ? 1 : -1; }
+    render();
+  };
+});
+
+/* ── 渲染 ── */
+function render() {
+  if (!DATA || !DATA.posts) {
+    $("sub").textContent = "暂无数据：先运行 python ph_daily.py 抓取，再运行 python ph-dashboard/build_data.py 生成 data.js";
+    return;
+  }
+  // PH 榜单日界为 UTC：UTC 一天 = 北京时间当天 08:00 ～ 次日 08:00（定时任务 8:05 抓前一天完整数据）
+  let tz = "";
+  const d = DATA.date || "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    const md = d.slice(5);
+    const nd = new Date(Date.parse(d + "T00:00:00Z") + 864e5).toISOString().slice(5, 10);
+    tz = " · UTC " + md + " 00:00~24:00（北京 " + md + " 08:00 ～ " + nd + " 08:00）";
+  }
+  $("sub").textContent = d + tz + " · featured 上榜产品";
+  const posts = filtered();
+  $("count").textContent = "共 " + posts.length + " 个产品";
+  kpis(posts);
+  const topProducts = [...posts].sort((a, b) => b.votesCount - a.votesCount).slice(0, 15)
+    .map(p => [p.name, p.votesCount, p]);
+  barChart($("chart-products"), topProducts, "--s1", productTip);
+  const counts = new Map();
+  posts.forEach(p => postTopics(p).forEach(t => counts.set(t, (counts.get(t) || 0) + 1)));
+  const topTopics = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+  barChart($("chart-topics"), topTopics, "--s2", (t, topic) => {
+    const row = document.createElement("div"); row.className = "t-row";
+    const key = document.createElement("span"); key.className = "t-key"; key.style.background = "var(--s2)";
+    const val = document.createElement("span"); val.className = "t-val"; val.textContent = topic[1] + " 个产品";
+    const lab = document.createElement("span"); lab.className = "t-lab"; lab.textContent = topic[0];
+    row.append(key, val, lab); t.appendChild(row);
+  });
+  table(posts);
+}
+render();
+</script>
+</body>
+</html>

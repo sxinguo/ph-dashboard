@@ -1,0 +1,16 @@
+{
+  "max_domain_age_days": 365,
+  "min_monthly_visits": 3000,
+  "min_search_share": 20.0,
+  "min_direct_share": 20.0,
+  "featured_only": true,
+  "max_resolve_per_run": 50,
+  "prefer_search": false,
+  "auto_resolve": false,
+  "bsk_settle_seconds": 2.0,
+  "schedule_enabled": true,
+  "schedule_time": "08:05",
+  "server_port": 8787,
+  "rdap_concurrency": 4,
+  "ph_proxy": ""
+}

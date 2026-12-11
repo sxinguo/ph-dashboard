@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product Hunt 新站监控</title>
+<link rel="stylesheet" href="assets/styles.css">
+<script>
+  try {
+    const t = localStorage.getItem('ph-theme');
+    if (t) document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Product Hunt 新站监控</h1>
+      <div class="sub" id="subtitle">加载中…</div>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="mode-pill">本地只读</span>
+      <button class="btn ghost" id="theme-btn" title="切换深浅色">深/浅色</button>
+      <button class="btn ghost" id="refresh-btn">刷新</button>
+      <button class="btn primary" id="run-btn" title="立即执行一次每日抓取：抓取 UTC 昨天的 featured 产品；是否解析官网取决于设置">立即抓取</button>
+    </div>
+  </header>
+
+  <div id="readonly-banner" class="banner" hidden>
+    当前是只读模式（直接打开了 index.html）。运行 <code>start_server.cmd</code> 后打开
+    <code>http://127.0.0.1:8787</code> 才能录入 AITDK 数据、修改设置和触发抓取。
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="candidates" class="active">候选站点</button>
+    <button data-tab="products">全部新品</button>
+    <button data-tab="history">历史记录</button>
+    <button data-tab="keywords">关键词机会</button>
+    <button data-tab="settings">任务与设置</button>
+  </nav>
+
+  <main>
+    <!-- 候选站点 -->
+    <section id="tab-candidates" class="tab-panel">
+      <div class="kpis" id="kpi-candidates"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>近 14 天新品 / 达标</h2>
+            <div class="desc">按 PH 上线日期统计；悬停柱子看具体数字</div>
+          </div>
+          <div class="legend" id="trend-legend"></div>
+        </div>
+        <div id="trend-chart" class="trend-chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>候选站点</h2>
+            <div class="desc">按域名去重；支持手动添加站点和录入 AITDK 数据，关键词会进入关键词机会</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn" id="btn-manual-site" title="添加不在 Product Hunt 抓取里的站点">手动添加站点</button>
+          </div>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="cand-q" placeholder="搜产品 / 域名 / 关键词…">
+          <select id="cand-status">
+            <option value="all">全部状态</option>
+            <option value="todo">待核查</option>
+            <option value="candidate">候选</option>
+            <option value="watch">关注</option>
+            <option value="rejected">淘汰</option>
+          </select>
+          <select id="cand-topic"><option value="all">全部话题</option></select>
+          <label class="check"><input type="checkbox" id="cand-todo"> 包含待核查</label>
+          <label class="check"><input type="checkbox" id="cand-passed"> 仅看达标</label>
+          <select id="cand-sort">
+            <option value="score">按评分</option>
+            <option value="traffic">按月访问</option>
+            <option value="age">按域名年龄</option>
+            <option value="votes">按票数</option>
+            <option value="recent">按首次发现</option>
+          </select>
+          <span class="count" id="cand-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="candidates-table">
+            <thead>
+              <tr>
+                <th class="num">评分</th>
+                <th>站点 / 产品</th>
+                <th>域名</th>
+                <th class="num">年龄</th>
+                <th class="num">月访问</th>
+                <th class="num">搜索</th>
+                <th class="num">直访</th>
+                <th class="num">关键词</th>
+                <th class="num">票数</th>
+                <th>达标</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全部新品 -->
+    <section id="tab-products" class="tab-panel" hidden>
+      <div class="kpis" id="kpi-products"></div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>全部新品</h2>
+            <div class="desc">选一天，点“录入”打开 AITDK 手动表单；未解析的可手动填域名</div>
+          </div>
+          <div class="head-actions">
+            <select id="day-select"></select>
+            <span id="zh-status" class="zh-status" aria-live="polite"></span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="prod-q" placeholder="搜产品 / 简介 / 话题 / 域名…">
+          <select id="resolve-filter">
+            <option value="all">全部解析状态</option>
+            <option value="ok">已解析</option>
+            <option value="pending">待解析</option>
+            <option value="failed">解析失败</option>
+            <option value="store">商店/非站点</option>
+          </select>
+          <span class="count" id="prod-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="products-table">
+            <thead>
+              <tr>
+                <th>产品</th>
+                <th>简介</th>
+                <th>话题</th>
+                <th>域名 / 解析</th>
+                <th class="num">票数</th>
+                <th>注册日期</th>
+                <th class="num">月访问</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 历史记录 -->
+    <section id="tab-history" class="tab-panel" hidden>
+      <div class="kpis" id="kpi-history"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>历史明细</h2>
+            <div class="desc">数据来自 SQLite；点“查看当天”跳到该日产品列表，继续录入 AITDK</div>
+          </div>
+          <div class="head-actions">
+            <select id="history-range">
+              <option value="7">最近 7 天</option>
+              <option value="30" selected>最近 30 天</option>
+              <option value="all">全部</option>
+            </select>
+            <input type="search" id="history-q" placeholder="筛日期 / 产品 / 话题…">
+            <a class="btn ghost" id="history-export" href="/api/export/history.csv" target="_blank" rel="noreferrer">导出 CSV</a>
+            <span class="count" id="history-count"></span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="history-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th class="num">新品</th>
+                <th class="num">已解析</th>
+                <th class="num">待解析</th>
+                <th class="num">失败</th>
+                <th class="num">商店</th>
+                <th class="num">无官网</th>
+                <th class="num">站点</th>
+                <th class="num">已录入</th>
+                <th class="num">达标</th>
+                <th class="num">关键词</th>
+                <th>最高票产品</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 关键词机会 -->
+    <section id="tab-keywords" class="tab-panel" hidden>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>关键词机会</h2>
+            <div class="desc">候选站点里手动录入的关键词（包括手动添加的站点）按归一化结果聚合；出现站点越多，越值得做需求验证</div>
+          </div>
+          <a class="btn ghost" id="kw-export" href="/api/export/keywords.csv" target="_blank" rel="noreferrer">导出 CSV</a>
+        </div>
+        <div class="toolbar">
+          <select id="kw-scope">
+            <option value="candidates">候选 / 关注站点</option>
+            <option value="all">全部已录入站点</option>
+          </select>
+          <input type="number" id="kw-min" min="1" value="1" title="最少出现站点数">
+          <input type="search" id="kw-q" placeholder="筛关键词 / 域名…">
+          <span class="count" id="kw-count"></span>
+        </div>
+        <div class="card inner">
+          <div class="card-head">
+            <div><h3>Top 15（按出现站点数）</h3><div class="desc">同一关键词跨站点复用，比单个站点数据更有信号</div></div>
+          </div>
+          <div id="keyword-bars" class="rank-bars"></div>
+        </div>
+        <div class="table-wrap">
+          <table id="keywords-table">
+            <thead>
+              <tr>
+                <th>关键词</th>
+                <th class="num">站点数</th>
+                <th class="num">合计搜索量</th>
+                <th class="num">合计流量</th>
+                <th class="num">平均排名</th>
+                <th>站点</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="tab-settings" class="tab-panel" hidden>
+      <div class="settings-grid">
+        <div class="card">
+          <h2>筛选阈值</h2>
+          <div class="desc">修改后立即重新计算候选、评分和 data.js。</div>
+          <div class="form-grid">
+            <label>域名年龄上限（天）<input type="number" id="set-age" min="1"></label>
+            <label>月访问下限<input type="number" id="set-visits" min="0"></label>
+            <label>搜索占比下限（%）<input type="number" id="set-search" min="0" max="100" step="0.1"></label>
+            <label>直访占比下限（%）<input type="number" id="set-direct" min="0" max="100" step="0.1"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>抓取与解析</h2>
+          <div class="desc">默认只抓产品，不自动解析每个官网；需要时到下面点“批量解析未解析”，或在产品行手动填域名。</div>
+          <div class="form-grid">
+            <label class="check-line"><input type="checkbox" id="set-featured"> 只抓 featured</label>
+            <label class="check-line"><input type="checkbox" id="set-autoresolve"> 每日自动解析官网（bsk）</label>
+            <label class="check-line"><input type="checkbox" id="set-searchfirst"> 优先搜索（PH 被拦截时更快）</label>
+            <label>每次解析上限<input type="number" id="set-maxresolve" min="0" max="500"></label>
+            <label>bsk 每条间隔（秒）<input type="number" id="set-settle" min="0" max="30" step="0.5"></label>
+            <label>代理（可选）<input type="text" id="set-proxy" placeholder="http://127.0.0.1:7897"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>每日定时</h2>
+          <div class="desc">服务内置定时 + Windows 任务计划双保险；两个同时跑时由数据库锁去重。</div>
+          <div class="form-grid">
+            <label class="check-line"><input type="checkbox" id="set-schedule"> 启用内置定时</label>
+            <label>执行时间（本地）<input type="time" id="set-time"></label>
+            <label>服务端口<input type="number" id="set-port" min="1024" max="65535"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>运行状态</h2>
+          <div class="status-list" id="status-list"></div>
+          <div class="button-row">
+            <button class="btn" id="btn-save-settings">保存设置</button>
+            <button class="btn" id="btn-check-bsk">检查 bsk</button>
+            <button class="btn" id="btn-rebuild">重建 data.js</button>
+            <button class="btn primary" id="btn-run-now">立即抓取</button>
+            <button class="btn" id="btn-resolve-now">批量解析未解析</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>任务历史</h2><div class="desc">最近 20 次抓取 / 解析 / 重建</div></div>
+          <button class="btn ghost" id="btn-refresh-jobs">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table id="jobs-table">
+            <thead><tr><th>#</th><th>类型</th><th>触发</th><th>状态</th><th>开始</th><th>结束</th><th>统计</th><th>错误</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>运行日志</h2><div class="desc">最近一次任务的尾部日志</div></div>
+          <button class="btn ghost" id="btn-logs">读取日志</button>
+        </div>
+        <pre id="log-box" class="log-box">点“读取日志”查看。</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    数据源：Product Hunt API v2（featured，UTC 日界） · 域名解析：PH 跳转 / bsk + Google/DuckDuckGo 兜底 · 域名年龄：RDAP · AITDK 数据由你手动录入
+  </footer>
+</div>
+
+<!-- 站点详情抽屉 -->
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-backdrop" data-close="1"></div>
+  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="站点详情">
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-title" id="drawer-title">站点详情</div>
+        <div class="drawer-sub" id="drawer-sub"></div>
+      </div>
+      <button class="icon-btn" id="drawer-close" title="关闭">✕</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="data.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
