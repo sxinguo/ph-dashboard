@@ -11,6 +11,7 @@
     selected: null,
     bsk: null,
     drawerCtx: null,
+    online: false,
     jobs: [],
     polling: false,
     pollUntil: 0,
@@ -149,6 +150,7 @@
     }
     state.data = data;
     state.serverMode = server;
+    state.online = !!(data && data.online);
     if (!state.day) state.day = data.day || (data.days?.[0]?.day) || null;
     const hash = (location.hash || "").replace("#", "");
     if (first && !["candidates", "products", "history", "keywords", "settings"].includes(hash)) {
@@ -164,7 +166,10 @@
 
   function updateMode() {
     const pill = $("mode-pill");
-    if (state.serverMode) {
+    if (state.serverMode && state.online) {
+      pill.textContent = "线上 Supabase";
+      pill.className = "pill online";
+    } else if (state.serverMode) {
       pill.textContent = "本地服务";
       pill.className = "pill online";
     } else {
@@ -172,24 +177,36 @@
       pill.className = "pill offline";
     }
     $("readonly-banner").hidden = state.serverMode;
-    $("run-btn").disabled = !state.serverMode;
+    $("run-btn").disabled = !state.serverMode || state.online;
+    $("run-btn").title = state.online
+      ? "线上只读：抓取请在本机执行"
+      : "立即执行一次每日抓取：抓取 UTC 昨天的 featured 产品；是否解析官网取决于设置";
     for (const id of ["btn-save-settings", "btn-check-bsk", "btn-rebuild", "btn-run-now", "btn-resolve-now", "btn-manual-site"]) {
       const btn = $(id);
-      if (btn) btn.disabled = !state.serverMode;
+      if (!btn) continue;
+      if (id === "btn-save-settings" || id === "btn-manual-site") {
+        btn.disabled = !state.serverMode;
+      } else {
+        btn.disabled = !state.serverMode || state.online;
+      }
     }
+    const logsBtn = $("btn-logs");
+    if (logsBtn) logsBtn.disabled = !state.serverMode || state.online;
     const daySel = $("day-select");
     if (daySel) daySel.disabled = !state.serverMode;
+    const canExport = state.serverMode && !state.online;
+    const exportTip = state.online ? "线上暂不提供导出，请在本机导出" : "只读模式不能导出";
     const kwExport = $("kw-export");
     if (kwExport) {
-      kwExport.href = state.serverMode
+      kwExport.href = canExport
         ? `/api/export/keywords.csv?scope=${encodeURIComponent(state.kwScope)}`
         : "#";
-      kwExport.onclick = state.serverMode ? null : (e) => { e.preventDefault(); toast("只读模式不能导出", "error"); };
+      kwExport.onclick = canExport ? null : (e) => { e.preventDefault(); toast(exportTip, "error"); };
     }
     const historyExport = $("history-export");
     if (historyExport) {
-      historyExport.href = state.serverMode ? "/api/export/history.csv" : "#";
-      historyExport.onclick = state.serverMode ? null : (e) => { e.preventDefault(); toast("只读模式不能导出", "error"); };
+      historyExport.href = canExport ? "/api/export/history.csv" : "#";
+      historyExport.onclick = canExport ? null : (e) => { e.preventDefault(); toast(exportTip, "error"); };
     }
   }
 
@@ -368,7 +385,7 @@
       tr.appendChild(badges);
       tr.appendChild(el("td", {}, statusPill(c.status)));
       tr.appendChild(el("td", {}, el("div", { class: "row-actions" },
-        el("button", {
+        state.online ? null : el("button", {
           class: "link-btn", text: "抓取 AITDK",
           onclick: (e) => { e.stopPropagation(); fetchTraffic(c.domain, e.currentTarget); },
         }),
@@ -673,9 +690,11 @@
     const line = (label, value, kind = "") => list.appendChild(el("div", { class: "status-line" },
       el("span", { class: "dot " + kind }), el("span", { text: label + "：" }), el("strong", { text: value })
     ));
-    line("PH token", d.token_configured ? "已配置" : "未配置（.env）", d.token_configured ? "ok" : "bad");
-    line("服务模式", state.serverMode ? "本地服务（可编辑）" : "只读（未启动 server）", state.serverMode ? "ok" : "warn");
-    if (state.bsk) {
+    line("PH token", state.online ? "本机 .env（线上抓取请在本机执行）" : (d.token_configured ? "已配置" : "未配置（.env）"), state.online ? "warn" : (d.token_configured ? "ok" : "bad"));
+    line("服务模式", state.online ? "线上 Supabase（可录入/修改）" : (state.serverMode ? "本地服务（可编辑）" : "只读（未启动 server）"), state.serverMode ? "ok" : "warn");
+    if (state.online) {
+      line("bsk / traffic.cv", "仅在本机执行", "warn");
+    } else if (state.bsk) {
       const daemon = state.bsk.daemon || {};
       const browsers = state.bsk.browsers || {};
       line("bsk 守护进程", daemon.ok ? "运行中" : "未运行", daemon.ok ? "ok" : "bad");
@@ -744,6 +763,7 @@
 
   async function checkBsk() {
     if (!isServer()) return toast("只读模式不能检查", "error");
+    if (state.online) return toast("线上环境请在本机执行 bsk 检查", "error");
     toast("检查 bsk…");
     try {
       state.bsk = await api("/api/bsk-status");
@@ -755,12 +775,14 @@
 
   async function rebuild() {
     if (!isServer()) return toast("只读模式不能重建", "error");
+    if (state.online) return toast("线上环境请在本机执行重建", "error");
     try { await api("/api/rebuild", { method: "POST", body: "{}" }); toast("data.js 已重建", "ok"); await refresh(); }
     catch (err) { toast("重建失败：" + err.message, "error"); }
   }
 
   async function startRun() {
     if (!isServer()) return toast("只读模式不能抓取", "error");
+    if (state.online) return toast("线上环境请在本机执行抓取", "error");
     try {
       const res = await api("/api/run", { method: "POST", body: "{}" });
       if (res.skipped) return toast(res.error || "已有任务在运行", "error");
@@ -774,6 +796,7 @@
 
   async function startResolve() {
     if (!isServer()) return toast("只读模式不能解析", "error");
+    if (state.online) return toast("线上环境请在本机执行解析", "error");
     try {
       const res = await api("/api/resolve", { method: "POST", body: "{}" });
       if (res.skipped) return toast(res.error || "已有解析任务在运行", "error");
@@ -791,6 +814,7 @@
 
   async function loadLogs() {
     if (!isServer()) { $("log-box").textContent = "只读模式没有日志。"; return; }
+    if (state.online) { $("log-box").textContent = "线上环境不提供本地日志，请在本机查看。"; return; }
     try {
       const res = await api("/api/logs?tail=120");
       $("log-box").textContent = `${res.file}\n\n${res.lines || "（空）"}`;
@@ -988,7 +1012,7 @@
     const links = el("div", { class: "link-row" },
       siteUrl ? el("a", { href: siteUrl, target: "_blank", rel: "noreferrer", text: "打开官网 ↗" }) : null,
       el("button", { class: "link-btn", text: "复制域名", onclick: () => copyText(domain) }),
-      el("button", {
+      state.online ? null : el("button", {
         class: "link-btn", text: "自动抓取 AITDK 数据",
         onclick: (e) => { e.stopPropagation(); fetchTraffic(domain, e.currentTarget); },
       }),
@@ -997,7 +1021,9 @@
       el("button", { class: "link-btn danger", text: "删除站点", onclick: () => deleteCandidate(domain) })
     );
     body.appendChild(el("div", { class: "drawer-section" }, links,
-      el("div", { class: "hint", text: "打开官网后，点浏览器里的 AITDK 扩展（默认 Alt+D），把月访问/搜索占比/直访占比/关键词填到下面。" })
+      el("div", { class: "hint", text: state.online
+        ? "线上可以直接录入/修改 AITDK 数据；官网解析、traffic.cv 自动抓取请在本机执行。"
+        : "打开官网后，点浏览器里的 AITDK 扩展（默认 Alt+D），把月访问/搜索占比/直访占比/关键词填到下面。" })
     ));
 
     const ev = candidate || {};
@@ -1220,6 +1246,7 @@
 
   async function fetchTraffic(domain, btn) {
     if (!state.serverMode) return toast("只读模式不能抓取", "error");
+    if (state.online) return toast("线上环境请在本机执行 AITDK 抓取", "error");
     const original = btn ? btn.textContent : "";
     if (btn) {
       btn.disabled = true;

@@ -249,7 +249,11 @@ PH 的 `website` 和 `productLinks` 都是 `producthunt.com/r/...` 跟踪链接�
 | `scoring.py` | 筛选、评分、关键词解析 |
 | `build_data.py` | 从 SQLite 生成静态 `data.js` |
 | `config.py` / `config.json` | 配置与阈值 |
-| `.env` | `PRODUCTHUNT_TOKEN`、可选代理（不要提交/分享） |
+| `sync_to_supabase.py` | 本机数据增量同步到 Supabase（流水线结束、traffic 抓取后自动调用，也可手动跑） |
+| `migrate_to_supabase.py` | 首次全量迁移 SQLite → Supabase |
+| `supabase/schema.sql` | Supabase Postgres 表结构（含 RLS） |
+| `vercel-deploy/` | 线上版：Vercel 静态前端 + `api/*` Serverless 接口 |
+| `.env` | `PRODUCTHUNT_TOKEN`、Supabase URL / service role、可选代理（不要提交/分享） |
 | `data/app.db` | 主数据库（建议定期备份） |
 | `data/ph_*.json` | 历史/当日原始产品数据（兼容旧版） |
 | `data/raw/` | 每次抓取的原始归档 |
@@ -368,7 +372,8 @@ HTTP_PROXY=http://127.0.0.1:7897
 ## 10. 安全与隐私
 
 - 服务只绑定 `127.0.0.1`，拒绝非本机 Host/Origin；不要改成 `0.0.0.0`。
-- `.env` 含 PH token，`.gitignore` 已排除；不要提交或分享。
+- `.env` 含 PH token 和 Supabase service role key，`.gitignore` 已排除；不要提交或分享。
+- Supabase service role key 只用于本机同步和 Vercel Serverless；不要写进前端或公开仓库。
 - `data.js` / CSV / `data/app.db` 含备注、关键词等私有数据；对外分享前先清理。
 - 静态文件白名单只允许 `index.html`、`assets/*`、`data.js`、`favicon.ico`；不会暴露 `.env` 或数据库。
 - 简介/话题自动翻译会把**公开的产品文案**发送到翻译服务（Google 翻译优先、MyMemory 兜底），结果缓存在 `data/cache/translations.json`；不会发送备注、关键词等本地数据。
@@ -381,4 +386,83 @@ HTTP_PROXY=http://127.0.0.1:7897
 - AITDK 官方 API（无公开文档）；目前通过 `traffic.cv` 页面抓取，失败时手动录入兜底。
 - Claude/AI 需求总结、关键词聚类
 - 全量 PH 产品解析（默认 featured）
-- 云端部署/多用户
+- 多用户/权限体系（线上版目前是单用户 + Vercel 登录保护）
+
+---
+
+## 12. 线上版（Vercel + Supabase）
+
+线上地址（Vercel Production，需登录 Vercel）：
+
+```
+https://zippy-nova-992p2gk-nanjuans-projects.vercel.app
+```
+
+### 12.1 架构
+
+```
+本机 Windows（抓取/解析）                    线上（随时可用）
+┌──────────────────────────┐              ┌──────────────────────────┐
+│ PH API → SQLite          │  增量同步    │ Supabase Postgres        │
+│ bsk 解析 / RDAP          │ ───────────► │  ▲                       │
+│ traffic.cv (AITDK)       │              │  │ Vercel /api/*         │
+└──────────────────────────┘              │  │ Vercel 静态前端        │
+                                          └──────────────────────────┘
+```
+
+- **线上可做**：查看全部新品/候选/历史/关键词，手动录入与修改 AITDK 数据，加入候选、删除候选、改真实网址、改设置、刷新 RDAP、自动翻译。
+- **线上不做**：PH 抓取、bsk 解析、traffic.cv 抓取、本地日志、CSV 导出。这些仍在本机执行，结果通过同步写回 Supabase。
+- bsk / traffic.cv 依赖本机 Chrome 和 bsk 守护进程，无法放到 Serverless。
+
+### 12.2 首次配置
+
+1. 在 Supabase 项目 SQL Editor 运行 `supabase/schema.sql`。
+2. 在 `.env` 填（service role 只放本机/服务端，绝不进前端）：
+
+```
+SUPABASE_URL=https://<project-ref>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service_role 或 secret key>
+```
+
+3. 首次全量迁移：
+
+```bat
+python.cmd migrate_to_supabase.py
+```
+
+4. 在 Vercel 项目环境变量里配置同样的 `SUPABASE_URL` 和 `SUPABASE_SERVICE_ROLE_KEY`（Production/Preview/Development）。
+5. `vercel-deploy/` 已链接到同一个 Vercel 项目；部署：
+
+```bat
+cd vercel-deploy
+npx vercel deploy --prod
+```
+
+### 12.3 本机 → Supabase 同步
+
+- `pipeline.py daily` / `resolve` 结束后自动调用 `sync_to_supabase.sync_all()`。
+- `traffic_cv.fetch_and_save()` 保存后自动调用 `sync_domain(domain)`。
+- 也可手动：
+
+```bat
+python.cmd sync_to_supabase.py
+python.cmd sync_to_supabase.py basebros.com
+```
+
+合并规则（避免覆盖线上手工数据）：
+
+| 数据 | 规则 |
+|---|---|
+| products | 本地为准；线上 `resolve_status='manual'` 的产品跳过，保留线上修正 |
+| sites | 仅当本地 `updated_at` 晚于远端才写；已有站点只更新指标，不覆盖线上备注/标签/状态 |
+| domain_meta | 只补远端不存在的域名，不覆盖线上手动注册日期 |
+| keywords / snapshots | 跟随被同步的站点；关键词先 upsert，再删除本地已不存在的旧词 |
+
+### 12.4 安全
+
+- Supabase 所有表启用 RLS 且没有 public 策略；只有 Vercel 服务端的 service role 能读写。
+- `SUPABASE_SERVICE_ROLE_KEY` 只出现在本机 `.env` 和 Vercel 环境变量；不要发到聊天/提交 GitHub。
+- Vercel 项目开启了 Deployment Protection（Vercel Authentication），访问线上页需要登录。
+- `vercel-deploy/data.js` 与 `.env.local`、`.vercel/` 已在 `.gitignore` 中，不会进 GitHub。
+- 线上页面顶部显示“线上 Supabase”；抓取/解析/日志/导出按钮会禁用并提示在本机执行。
+

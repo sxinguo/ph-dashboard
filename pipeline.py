@@ -94,6 +94,15 @@ def run_daily(day: str = None, trigger: str = "manual", do_resolve: bool = None,
             "candidates": len(payload.get("candidates") or []),
             "keywords": len(payload.get("keywords") or []),
         }
+        print("== 同步 Supabase ==", flush=True)
+        try:
+            import sync_to_supabase
+            stats["supabase_sync"] = sync_to_supabase.sync_all()
+            if not stats["supabase_sync"].get("ok"):
+                print(f"[WARN] Supabase 同步跳过：{stats['supabase_sync'].get('error')}", flush=True)
+        except Exception as exc:
+            stats["supabase_sync_error"] = f"{type(exc).__name__}: {exc}"
+            print(f"[WARN] Supabase 同步失败：{stats['supabase_sync_error']}", flush=True)
         db.finish_job(job_id, status, stats, None)
         print(f"== 完成：{status} ==", flush=True)
         return {"ok": True, "job_id": job_id, "status": status, "stats": stats}
@@ -133,6 +142,11 @@ def run_resolve(trigger: str = "manual", limit: int = None, log_path: str = None
         payload = build_data.build_and_write()
         stats["generated"] = {"day": payload.get("day"),
                               "products": len(payload.get("posts") or [])}
+        try:
+            import sync_to_supabase
+            stats["supabase_sync"] = sync_to_supabase.sync_all()
+        except Exception as exc:
+            stats["supabase_sync_error"] = f"{type(exc).__name__}: {exc}"
         db.finish_job(job_id, status, stats, None)
         return {"ok": status == "success", "job_id": job_id, "status": status, "stats": stats}
     except Exception as exc:

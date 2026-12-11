@@ -18,3 +18,14 @@ __pycache__/
 ui-*.png
 traffic-test.*
 traffic-bsk.*
+
+.vercel
+.env*
+
+# 线上部署目录：只跟踪 Serverless API 代码；页面副本/data.js/.vercel 不跟踪
+vercel-deploy/*
+!vercel-deploy/api/
+!vercel-deploy/api/**
+!vercel-deploy/lib/
+!vercel-deploy/lib/**
+!vercel-deploy/.gitignore

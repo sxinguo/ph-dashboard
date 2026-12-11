@@ -235,6 +235,12 @@ def fetch_and_save(domain: str) -> dict:
         "status": site.get("status") or "candidate",
     }
     result = db.upsert_site(registrable, payload)
+    sync_result = None
+    try:
+        import sync_to_supabase
+        sync_result = sync_to_supabase.sync_domain(registrable)
+    except Exception as exc:
+        sync_result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     return {
         "domain": registrable,
         "detail": result,
@@ -242,6 +248,7 @@ def fetch_and_save(domain: str) -> dict:
         "search_share": data.get("search_share"),
         "direct_share": data.get("direct_share"),
         "keywords": data.get("keywords") or [],
+        "supabase": sync_result,
     }
 
 
