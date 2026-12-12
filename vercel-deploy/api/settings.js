@@ -1,17 +1,13 @@
 const core = require('../lib/core');
 
 module.exports = async (req, res) => {
+  if (req.method !== 'GET') {
+    return res.status(405).json({ ok: false, error: '线上只读，设置请在本机修改' });
+  }
   try {
-    if (req.method === 'GET') {
-      const settings = await core.getSettings();
-      return res.status(200).json({ ok: true, settings });
-    }
-    if (req.method === 'POST') {
-      const settings = await core.saveSettings(req.body || {});
-      return res.status(200).json({ ok: true, settings });
-    }
-    res.status(405).json({ ok: false, error: 'GET/POST only' });
+    const settings = await core.getSettings();
+    res.status(200).json({ ok: true, settings });
   } catch (err) {
-    res.status(400).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: err.message });
   }
 };

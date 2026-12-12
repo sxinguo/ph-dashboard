@@ -79,6 +79,7 @@
   }
   function statusClass(s) { return ["todo", "candidate", "watch", "rejected"].includes(s) ? s : "todo"; }
   function isServer() { return state.serverMode; }
+  function canEdit() { return state.serverMode && !state.online; }
   function todayLabel(iso) { return iso ? String(iso).slice(0, 10) : "—"; }
 
   async function api(path, options = {}) {
@@ -166,36 +167,47 @@
 
   function updateMode() {
     const pill = $("mode-pill");
-    if (state.serverMode && state.online) {
-      pill.textContent = "线上 Supabase";
+    const banner = $("readonly-banner");
+    if (state.online) {
+      pill.textContent = "线上只读";
       pill.className = "pill online";
+      banner.hidden = false;
+      banner.innerHTML = "线上只读展示：数据由本机抓取后自动同步；录入、抓取、修改请在本机运行 <code>start_server.cmd</code> 后操作。";
     } else if (state.serverMode) {
       pill.textContent = "本地服务";
       pill.className = "pill online";
+      banner.hidden = true;
     } else {
       pill.textContent = "只读模式";
       pill.className = "pill offline";
+      banner.hidden = false;
+      banner.innerHTML = "当前是只读模式（直接打开了 index.html）。运行 <code>start_server.cmd</code> 后打开 <code>http://127.0.0.1:8787</code> 才能录入 AITDK 数据、修改设置和触发抓取。";
     }
-    $("readonly-banner").hidden = state.serverMode;
-    $("run-btn").disabled = !state.serverMode || state.online;
-    $("run-btn").title = state.online
-      ? "线上只读：抓取请在本机执行"
-      : "立即执行一次每日抓取：抓取 UTC 昨天的 featured 产品；是否解析官网取决于设置";
+    const editable = canEdit();
+    $("run-btn").disabled = !editable;
+    $("run-btn").title = editable
+      ? "立即执行一次每日抓取：抓取 UTC 昨天的 featured 产品；是否解析官网取决于设置"
+      : "只读模式：抓取和录入请在本机执行";
     for (const id of ["btn-save-settings", "btn-check-bsk", "btn-rebuild", "btn-run-now", "btn-resolve-now", "btn-manual-site"]) {
       const btn = $(id);
       if (!btn) continue;
-      if (id === "btn-save-settings" || id === "btn-manual-site") {
-        btn.disabled = !state.serverMode;
-      } else {
-        btn.disabled = !state.serverMode || state.online;
-      }
+      btn.disabled = !editable;
     }
     const logsBtn = $("btn-logs");
-    if (logsBtn) logsBtn.disabled = !state.serverMode || state.online;
+    if (logsBtn) logsBtn.disabled = !editable;
     const daySel = $("day-select");
     if (daySel) daySel.disabled = !state.serverMode;
-    const canExport = state.serverMode && !state.online;
-    const exportTip = state.online ? "线上暂不提供导出，请在本机导出" : "只读模式不能导出";
+    const settingsPane = $("tab-settings");
+    if (settingsPane) {
+      settingsPane.querySelectorAll("input,select,textarea").forEach((input) => {
+        input.disabled = !editable;
+      });
+      settingsPane.querySelectorAll("button").forEach((btn) => {
+        if (btn.id !== "btn-logs") btn.disabled = !editable;
+      });
+    }
+    const canExport = editable;
+    const exportTip = state.online ? "线上只读不提供导出，请在本机导出" : "只读模式不能导出";
     const kwExport = $("kw-export");
     if (kwExport) {
       kwExport.href = canExport
@@ -384,14 +396,11 @@
       ));
       tr.appendChild(badges);
       tr.appendChild(el("td", {}, statusPill(c.status)));
-      tr.appendChild(el("td", {}, el("div", { class: "row-actions" },
-        state.online ? el("button", {
-          class: "link-btn", text: "抓取 AITDK",
-          onclick: (e) => { e.stopPropagation(); requestOnlineTraffic(c.domain, e.currentTarget); },
-        }) : state.serverMode ? el("button", {
+      tr.appendChild(el("td", {}, canEdit() ? el("div", { class: "row-actions" },
+        el("button", {
           class: "link-btn", text: "抓取 AITDK",
           onclick: (e) => { e.stopPropagation(); fetchTraffic(c.domain, e.currentTarget); },
-        }) : null,
+        }),
         el("button", {
           class: "link-btn", text: "录入",
           onclick: (e) => { e.stopPropagation(); openDrawer(c.domain); },
@@ -400,7 +409,7 @@
           class: "link-btn danger", text: "删除",
           onclick: (e) => { e.stopPropagation(); deleteCandidate(c.domain); },
         })
-      )));
+      ) : el("span", { class: "small", text: "只读" })));
       tbody.appendChild(tr);
     }
   }
@@ -512,19 +521,21 @@
       const canAdd = !!p.registrable_domain && ["ok", "manual"].includes(p.resolve_status);
       const added = ["candidate", "watch"].includes(p.site?.status);
       let addBtn = null;
-      if (canAdd) {
-        addBtn = el("button", {
-          class: "link-btn" + (added ? " muted" : ""),
-          text: added ? "已在候选" : "加入候选",
-          disabled: added ? "" : null,
-          onclick: (e) => { e.stopPropagation(); if (!added) addToCandidates(p); },
-        });
-      } else if (!p.registrable_domain) {
-        addBtn = el("button", {
-          class: "link-btn", text: "加候选",
-          title: "先填写真实域名，再自动加入候选",
-          onclick: (e) => { e.stopPropagation(); openProduct(p, true); },
-        });
+      if (canEdit()) {
+        if (canAdd) {
+          addBtn = el("button", {
+            class: "link-btn" + (added ? " muted" : ""),
+            text: added ? "已在候选" : "加入候选",
+            disabled: added ? "" : null,
+            onclick: (e) => { e.stopPropagation(); if (!added) addToCandidates(p); },
+          });
+        } else if (!p.registrable_domain) {
+          addBtn = el("button", {
+            class: "link-btn", text: "加候选",
+            title: "先填写真实域名，再自动加入候选",
+            onclick: (e) => { e.stopPropagation(); openProduct(p, true); },
+          });
+        }
       }
       const actions = el("td", {}, el("div", { class: "row-actions" },
         addBtn,
@@ -695,7 +706,7 @@
       el("span", { class: "dot " + kind }), el("span", { text: label + "：" }), el("strong", { text: value })
     ));
     line("PH token", state.online ? "本机 .env（线上抓取请在本机执行）" : (d.token_configured ? "已配置" : "未配置（.env）"), state.online ? "warn" : (d.token_configured ? "ok" : "bad"));
-    line("服务模式", state.online ? "线上 Supabase（可录入/修改）" : (state.serverMode ? "本地服务（可编辑）" : "只读（未启动 server）"), state.serverMode ? "ok" : "warn");
+    line("服务模式", state.online ? "线上只读展示（本机同步）" : (state.serverMode ? "本地服务（可编辑）" : "只读（未启动 server）"), state.serverMode ? "ok" : "warn");
     if (state.online) {
       line("bsk / traffic.cv", "仅在本机执行", "warn");
     } else if (state.bsk) {
@@ -740,7 +751,7 @@
   }
 
   async function saveSettings() {
-    if (!isServer()) return toast("只读模式不能保存", "error");
+    if (!canEdit()) return toast("只读模式不能保存", "error");
     const cfg = {
       max_domain_age_days: Number($("set-age").value),
       min_monthly_visits: Number($("set-visits").value),
@@ -874,7 +885,7 @@
     if (!domain) return;
     let detail = null;
     let candidate = findCandidate(domain);
-    if (isServer()) {
+    if (canEdit()) {
       try { detail = await api("/api/site?domain=" + encodeURIComponent(domain)); }
       catch (e) { detail = null; }
     }
@@ -1010,26 +1021,23 @@
       body.appendChild(el("div", { class: "hint", text: "这个产品还没有解析出真实域名。请先填写官网域名/网址。" }));
       return;
     }
-    const disabled = !isServer();
+    const disabled = !canEdit();
     const siteUrl = safeUrl(product.real_url) || (domain ? `https://${domain}/` : "");
 
     const links = el("div", { class: "link-row" },
       siteUrl ? el("a", { href: siteUrl, target: "_blank", rel: "noreferrer", text: "打开官网 ↗" }) : null,
       el("button", { class: "link-btn", text: "复制域名", onclick: () => copyText(domain) }),
-      state.online ? el("button", {
-        class: "link-btn", text: "请求本机抓取 AITDK",
-        onclick: (e) => { e.stopPropagation(); requestOnlineTraffic(domain, e.currentTarget); },
-      }) : state.serverMode ? el("button", {
+      canEdit() ? el("button", {
         class: "link-btn", text: "自动抓取 AITDK 数据",
         onclick: (e) => { e.stopPropagation(); fetchTraffic(domain, e.currentTarget); },
       }) : null,
       el("a", { href: "https://aitdk.com/", target: "_blank", rel: "noreferrer", text: "打开 AITDK ↗" }),
       product.ph_url ? el("a", { href: product.ph_url, target: "_blank", rel: "noreferrer", text: "PH 页面 ↗" }) : null,
-      el("button", { class: "link-btn danger", text: "删除站点", onclick: () => deleteCandidate(domain) })
+      canEdit() ? el("button", { class: "link-btn danger", text: "删除站点", onclick: () => deleteCandidate(domain) }) : null
     );
     body.appendChild(el("div", { class: "drawer-section" }, links,
       el("div", { class: "hint", text: state.online
-        ? "线上点“抓取 AITDK”会把任务排队到本机：需要本机开机并运行 start_traffic_worker.cmd + bsk daemon。也可以直接在下面手动录入。"
+        ? "线上只读展示：数据由本机抓取后自动同步；录入、修改和抓取请在本机执行。"
         : "打开官网后，点浏览器里的 AITDK 扩展（默认 Alt+D），把月访问/搜索占比/直访占比/关键词填到下面。" })
     ));
 
@@ -1114,7 +1122,7 @@
     });
 
     async function save(next = false) {
-      if (!isServer()) return toast("只读模式不能保存", "error");
+      if (!canEdit()) return toast("只读模式不能保存", "error");
       try {
         const res = await api("/api/site", { method: "POST", body: JSON.stringify(gather()) });
         toast("已保存", "ok");
@@ -1130,22 +1138,26 @@
       } catch (err) { toast("保存失败：" + err.message, "error"); }
     }
 
-    const actions = el("div", { class: "form-actions" },
-      el("button", { class: "btn primary", text: "保存", disabled: disabled ? "" : null, onclick: () => save(false) }),
-      el("button", { class: "btn", text: "保存并下一个", disabled: disabled ? "" : null, onclick: () => save(true) }),
-      el("button", {
-        class: "btn ghost", text: "刷新 RDAP", disabled: disabled ? "" : null,
-        onclick: async () => {
-          try {
-            await api("/api/rdap", { method: "POST", body: JSON.stringify({ domain }) });
-            toast("RDAP 已刷新", "ok");
-            await refresh();
-            openDrawer(domain);
-          } catch (err) { toast("RDAP 失败：" + err.message, "error"); }
-        },
-      })
-    );
-    form.appendChild(actions);
+    if (canEdit()) {
+      const actions = el("div", { class: "form-actions" },
+        el("button", { class: "btn primary", text: "保存", onclick: () => save(false) }),
+        el("button", { class: "btn", text: "保存并下一个", onclick: () => save(true) }),
+        el("button", {
+          class: "btn ghost", text: "刷新 RDAP",
+          onclick: async () => {
+            try {
+              await api("/api/rdap", { method: "POST", body: JSON.stringify({ domain }) });
+              toast("RDAP 已刷新", "ok");
+              await refresh();
+              openDrawer(domain);
+            } catch (err) { toast("RDAP 失败：" + err.message, "error"); }
+          },
+        })
+      );
+      form.appendChild(actions);
+    } else {
+      form.appendChild(el("div", { class: "hint", text: "线上只读展示：录入、修改和抓取请在本机执行。" }));
+    }
     body.appendChild(form);
 
     // 历史快照
@@ -1163,7 +1175,7 @@
           safeUrl(product.real_url) ? el("a", { href: safeUrl(product.real_url), target: "_blank", rel: "noreferrer", text: "当前官网 ↗" }) : null
         )
       );
-      if (isServer()) {
+      if (canEdit()) {
         const input = el("input", { type: "text", placeholder: "如果真实官网不对，填新的域名/网址" });
         fix.appendChild(el("div", { class: "field-row", style: { marginTop: "10px" } },
           el("label", { class: "field" }, "修正真实网址", input,
@@ -1197,7 +1209,7 @@
   }
 
   async function addToCandidates(product) {
-    if (!state.serverMode) return toast("只读模式不能操作", "error");
+    if (!canEdit()) return toast("只读模式不能操作", "error");
     try {
       const res = await api("/api/candidate", {
         method: "POST",
@@ -1235,7 +1247,7 @@
   }
 
   async function deleteCandidate(domain) {
-    if (!state.serverMode) return toast("只读模式不能删除", "error");
+    if (!canEdit()) return toast("只读模式不能删除", "error");
     if (!window.confirm(`确定删除候选站点 ${domain}？\n会同时删除它的 AITDK 数据、关键词和快照。`)) return;
     try {
       await api("/api/site/delete", {
@@ -1251,67 +1263,8 @@
     }
   }
 
-  async function requestOnlineTraffic(domain, btn) {
-    if (!state.online) return fetchTraffic(domain, btn);
-    const original = btn ? btn.textContent : "";
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "提交中…";
-    }
-    try {
-      const res = await api("/api/traffic-request", {
-        method: "POST",
-        body: JSON.stringify({ domain }),
-      });
-      toast(res.existed ? "已有抓取任务在排队，本机处理中…" : "已提交，等待本机 worker 抓取…", "ok");
-      if (btn) btn.textContent = "排队中…";
-      let lastError = "";
-      for (let i = 0; i < 90; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        let latest = null;
-        try {
-          const st = await api(`/api/traffic-request?domain=${encodeURIComponent(domain)}`);
-          latest = st.request;
-        } catch (e) {
-          continue;
-        }
-        if (!latest) continue;
-        if (latest.status === "done") {
-          toast("AITDK 已抓取完成", "ok");
-          await refresh();
-          switchTab("candidates", false);
-          highlightCandidate(domain);
-          if (!$("drawer").hidden && state.selected === domain) openDrawer(domain);
-          return;
-        }
-        if (latest.status === "error") {
-          toast("抓取失败：" + (latest.error || "本机 worker 报错"), "error");
-          return;
-        }
-        if (latest.error) lastError = String(latest.error).split("\n")[0].slice(0, 160);
-        if (btn) {
-          btn.title = lastError || "";
-          if (latest.status === "claimed") btn.textContent = "本机抓取中…";
-          else if (lastError) btn.textContent = "等待本机 bsk…";
-          else btn.textContent = "排队中…";
-        }
-      }
-      toast("已提交，但等待超时" + (lastError
-        ? "：" + lastError
-        : "。请确认本机 start_traffic_worker.cmd 和 bsk daemon 正在运行"), "error");
-    } catch (err) {
-      toast("提交失败：" + err.message, "error");
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = original || "抓取 AITDK";
-      }
-    }
-  }
-
   async function fetchTraffic(domain, btn) {
-    if (!state.serverMode) return toast("只读模式不能抓取：请先运行 start_server.cmd 后刷新页面", "error");
-    if (state.online) return toast("线上环境请在本机执行 AITDK 抓取", "error");
+    if (!canEdit()) return toast("只读模式不能抓取：请在本机运行 start_server.cmd 后操作", "error");
     const original = btn ? btn.textContent : "";
     if (btn) {
       btn.disabled = true;
@@ -1345,7 +1298,7 @@
   }
 
   function openManualSite() {
-    if (!isServer()) return toast("只读模式不能添加", "error");
+    if (!canEdit()) return toast("只读模式不能添加", "error");
     state.drawerCtx = null;
     $("drawer-title").textContent = "手动添加站点";
     $("drawer-sub").textContent = "添加不在 Product Hunt 抓取里的站点；关键词会进入关键词机会";
@@ -1452,15 +1405,16 @@
     const input = el("input", { type: "text", placeholder: "example.com 或 https://example.com" });
     body.appendChild(el("div", { class: "drawer-section" },
       el("h3", { text: "这个产品还没有解析出真实官网" }),
-      el("div", { class: "hint", text: "可以打开 PH 页面看官网，或直接填域名。保存后会创建站点，继续录入 AITDK 数据。" }),
+      el("div", { class: "hint", text: canEdit()
+        ? "可以打开 PH 页面看官网，或直接填域名。保存后会创建站点，继续录入 AITDK 数据。"
+        : "线上只读展示：真实域名请在本机补填。" }),
       el("div", { class: "link-row", style: { marginTop: "8px" } },
         product.ph_url ? el("a", { href: product.ph_url, target: "_blank", rel: "noreferrer", text: "打开 PH 页面 ↗" }) : null
       ),
-      el("label", { class: "field", style: { marginTop: "10px" } }, "真实域名 / 官网",
+      canEdit() ? el("label", { class: "field", style: { marginTop: "10px" } }, "真实域名 / 官网",
         input,
         el("button", {
           class: "btn primary", text: addCandidate ? "保存并加入候选" : "保存域名",
-          disabled: isServer() ? null : "",
           onclick: async () => {
             if (!input.value.trim()) return toast("请填写域名", "error");
             try {
@@ -1477,7 +1431,7 @@
             } catch (err) { toast("保存失败：" + err.message, "error"); }
           },
         })
-      )
+      ) : null
     ));
     $("drawer").hidden = false;
     document.body.style.overflow = "hidden";

@@ -250,7 +250,6 @@ PH 的 `website` 和 `productLinks` 都是 `producthunt.com/r/...` 跟踪链接�
 | `build_data.py` | 从 SQLite 生成静态 `data.js` |
 | `config.py` / `config.json` | 配置与阈值 |
 | `sync_to_supabase.py` | 本机数据增量同步到 Supabase（流水线结束、traffic 抓取后自动调用，也可手动跑） |
-| `traffic_worker.py` / `start_traffic_worker.cmd` | 领取线上 AITDK 抓取队列，在本机用 bsk 执行 |
 | `migrate_to_supabase.py` | 首次全量迁移 SQLite → Supabase |
 | `supabase/schema.sql` | Supabase Postgres 表结构（含 RLS） |
 | `vercel-deploy/` | 线上版：Vercel 静态前端 + `api/*` Serverless 接口 |
@@ -411,9 +410,9 @@ https://zippy-nova-992p2gk-nanjuans-projects.vercel.app
                                           └──────────────────────────┘
 ```
 
-- **线上可做**：查看全部新品/候选/历史/关键词，手动录入与修改 AITDK 数据，加入候选、删除候选、改真实网址、改设置、刷新 RDAP、自动翻译；也可以点“抓取 AITDK”把任务排队到本机 worker。
-- **线上不做**：PH 抓取、bsk 域名解析、本地日志、CSV 导出。这些仍在本机执行，结果通过同步写回 Supabase。
-- bsk / traffic.cv 依赖本机 Chrome 和 bsk 守护进程，无法放到 Serverless；线上只负责把抓取请求写入队列。
+- **线上只读**：查看全部新品/候选/历史/关键词，自动翻译；不能录入、删除、改设置、刷新 RDAP 或触发抓取。
+- **本机编辑**：打开 `http://127.0.0.1:8787` 进行录入/修改/抓取；结果自动同步到 Supabase，线上页面刷新即可看到。
+- bsk / traffic.cv 依赖本机 Chrome 和 bsk 守护进程，无法放到 Serverless；线上不提供抓取触发。
 
 ### 12.2 首次配置
 
@@ -459,41 +458,13 @@ python.cmd sync_to_supabase.py basebros.com
 | domain_meta | 只补远端不存在的域名，不覆盖线上手动注册日期 |
 | keywords / snapshots | 跟随被同步的站点；关键词先 upsert，再删除本地已不存在的旧词 |
 
-### 12.4 线上抓取 AITDK（本机队列）
+### 12.4 线上只读 / 本机编辑
 
-线上页面点“抓取 AITDK”不会在 Vercel 直接抓，而是：
-
-```
-线上页面 POST /api/traffic-request
-  → Supabase fetch_requests 插入 pending
-  → 本机 traffic_worker.py 领取 claimed
-  → traffic.cv + bsk 抓取
-  → 写回 sites/keywords/snapshots，并完成 fetch_requests
-  → 线上页面轮询到 done，自动刷新
-```
-
-本机需要保持两个进程：
-
-```bat
-REM 1. bsk 守护进程（独立终端，保持打开；Chrome 也要打开）
-start_bsk_daemon.cmd
-
-REM 2. 队列 worker（独立终端，保持打开）
-start_traffic_worker.cmd
-```
-
-只想处理一轮可以运行：
-
-```bat
-python.cmd traffic_worker.py --once
-```
-
-说明：
-
-- worker 每 5 秒轮询一次；没有 bsk 时任务会保留为 pending，不会丢。
-- 线上页面提交后会显示“排队中 / 本机抓取中 / 完成 / 失败”，最多等 3 分钟。
-- 如果本机关机或 worker 没开，任务会一直 pending；下次 worker 启动后自动处理。
-- 超过 15 分钟仍在 claimed 的任务，worker 启动时会自动重置回 pending。
+- 线上 Vercel 只保留只读接口：`/api/state`、`/api/settings`（GET）、`/api/jobs`、`/api/translate`。
+- 线上的录入、删除、加候选、改真实网址、改设置、刷新 RDAP、抓取 AITDK 全部禁用；页面顶部显示“线上只读”。
+- 本机打开 `http://127.0.0.1:8787` 仍然可以正常录入、抓取 AITDK、改设置；这是唯一的编辑入口。
+- 本机抓取/traffic 保存后自动同步到 Supabase（见 12.3），线上刷新即可看到最新数据。
+- 不再需要队列、worker、`start_traffic_worker.cmd` 或额外的后台终端。
 
 ### 12.5 安全
 
@@ -501,6 +472,5 @@ python.cmd traffic_worker.py --once
 - `SUPABASE_SERVICE_ROLE_KEY` 只出现在本机 `.env` 和 Vercel 环境变量；不要发到聊天/提交 GitHub。
 - Vercel 项目开启了 Deployment Protection（Vercel Authentication），访问线上页需要登录。
 - `vercel-deploy/data.js` 与 `.env.local`、`.vercel/` 已在 `.gitignore` 中，不会进 GitHub。
-- 线上页面顶部显示“线上 Supabase”；PH 抓取、bsk 解析、日志、导出按钮会禁用并提示在本机执行；AITDK 抓取会走本机队列。
-- `fetch_requests` 启用 RLS；线上只能通过 Vercel API 写请求，本机 worker 用 service role 领取。
+- 线上页面顶部显示“线上只读”；Vercel API 只有只读接口，写操作全部在本机完成。
 
