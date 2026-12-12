@@ -65,11 +65,11 @@ Product Hunt API（前一天产品）
 
    会把 `data/ph_*.json` 历史数据导入 `data/app.db`。
 
-3. **启动 bsk（域名解析需要）**
+3. **准备 Chrome 和 bsk**
 
    - 先打开 Chrome，确认 BrowserSkill 扩展已连接（浏览器右上角扩展图标）。
-   - 另开一个终端运行 `start_bsk_daemon.cmd`，保持窗口打开。
-   - 验证：
+   - `start_server.cmd` 启动时会自动拉起 bsk daemon；如果失败，再另开终端运行 `start_bsk_daemon.cmd` 兜底。
+   - 验证（server 启动后）：
 
      ```bat
      set BSK_AUTO_START=0
@@ -290,20 +290,15 @@ PH 的 `website` 和 `productLinks` 都是 `producthunt.com/r/...` 跟踪链接�
 
 ### 7.3 bsk 守护进程
 
-只有需要解析官网时（设置页“批量解析未解析”或开启“每日自动解析官网”）才需要 bsk；纯抓取不需要。bsk daemon 不能由本应用自动拉起（Claude Code/任务计划可能处于 Job Object 中）。请在**独立终端**运行：
+`server.py` 启动时会自动尝试拉起 bsk daemon；点“抓取 AITDK”时也会再检查一次，没运行就自动启动。正常情况下只需要：
 
-```bat
-start_bsk_daemon.cmd
-```
+1. 双击 `start_server.cmd`
+2. 保持 Chrome 打开（BrowserSkill 扩展已连接）
+3. 在页面直接点“抓取 AITDK”
 
-或：
+不需要额外开终端。若自动启动失败（例如 server 本身被限制在 Job Object 里），再手动运行 `start_bsk_daemon.cmd` 兜底，并查看 `logs/bsk_daemon.log`。
 
-```bat
-set BSK_AUTO_START=0
-bsk daemon start --foreground
-```
-
-保持窗口打开。Chrome 也要保持打开。
+Chrome 需要保持打开；server 会自动启动 bsk daemon，但不会自动启动 Chrome。
 
 ---
 
@@ -311,7 +306,7 @@ bsk daemon start --foreground
 
 ### 抓取 AITDK 失败
 
-- 需要 bsk 守护进程：另开终端运行 `start_bsk_daemon.cmd`，并保持 Chrome 打开。
+- bsk 守护进程通常由 `server.py` 自动拉起；如果失败，再另开终端运行 `start_bsk_daemon.cmd`，并保持 Chrome 打开。
 - `traffic.cv` 可能触发 Cloudflare 验证：先在 Chrome 里手动打开 `https://traffic.cv/<域名>` 完成一次验证，再回页面点“抓取 AITDK”。
 - 页面没有流量数据：该域名可能太小/无数据，手动录入兜底。
 

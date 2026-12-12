@@ -174,6 +174,43 @@ def sync_supabase(action: str, *args):
         return None
 
 
+def ensure_bsk_daemon(wait_seconds: float = 8.0) -> dict:
+    """确保 bsk 守护进程在运行；本地服务启动/抓取时自动拉起，不用单独开终端。"""
+    status = resolve_bsk.daemon_status()
+    if status.get("ok"):
+        return status
+    bsk = resolve_bsk.bsk_path()
+    if not bsk:
+        return {"ok": False, "error": "找不到 bsk.exe，请检查 BrowserSkill 安装"}
+    config.ensure_dirs()
+    env = os.environ.copy()
+    env["BSK_AUTO_START"] = "0"
+    log_path = LOG_DIR / "bsk_daemon.log"
+    try:
+        log = open(log_path, "a", encoding="utf-8")
+    except OSError:
+        log = subprocess.DEVNULL
+    try:
+        subprocess.Popen(
+            [bsk, "daemon", "start", "--foreground"],
+            cwd=str(config.BASE_DIR), env=env,
+            stdout=log, stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception as exc:
+        if log is not subprocess.DEVNULL:
+            log.close()
+        return {"ok": False, "error": f"启动 bsk 失败：{exc}"}
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        time.sleep(0.5)
+        status = resolve_bsk.daemon_status()
+        if status.get("ok"):
+            log_line("bsk 守护进程已自动启动")
+            return status
+    return {"ok": False, "error": "bsk 守护进程启动超时，请查看 logs/bsk_daemon.log"}
+
+
 def latest_log_path() -> Path:
     job = db.get_job()
     if job and job.get("log_path"):
@@ -411,6 +448,9 @@ class Handler(BaseHTTPRequestHandler):
                 domain = (body.get("domain") or "").strip()
                 if not domain:
                     return self._error(400, "domain 不能为空")
+                bsk = ensure_bsk_daemon()
+                if not bsk.get("ok"):
+                    return self._error(502, f"bsk 未就绪：{bsk.get('error')}")
                 try:
                     result = traffic_cv.fetch_and_save(domain)
                 except traffic_cv.TrafficError as exc:
@@ -619,6 +659,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     Scheduler().start()
+    threading.Thread(target=ensure_bsk_daemon, daemon=True).start()
     url = f"http://127.0.0.1:{port}"
     log_line(f"服务已启动 {url}")
     print(f"打开 {url}  （Ctrl+C 停止）")
