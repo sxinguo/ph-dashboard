@@ -1265,6 +1265,7 @@
       });
       toast(res.existed ? "已有抓取任务在排队，本机处理中…" : "已提交，等待本机 worker 抓取…", "ok");
       if (btn) btn.textContent = "排队中…";
+      let lastError = "";
       for (let i = 0; i < 90; i++) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         let latest = null;
@@ -1287,9 +1288,17 @@
           toast("抓取失败：" + (latest.error || "本机 worker 报错"), "error");
           return;
         }
-        if (btn) btn.textContent = latest.status === "claimed" ? "本机抓取中…" : "排队中…";
+        if (latest.error) lastError = String(latest.error).split("\n")[0].slice(0, 160);
+        if (btn) {
+          btn.title = lastError || "";
+          if (latest.status === "claimed") btn.textContent = "本机抓取中…";
+          else if (lastError) btn.textContent = "等待本机 bsk…";
+          else btn.textContent = "排队中…";
+        }
       }
-      toast("已提交，但等待超时。请确认本机 start_traffic_worker.cmd 和 bsk daemon 正在运行", "error");
+      toast("已提交，但等待超时" + (lastError
+        ? "：" + lastError
+        : "。请确认本机 start_traffic_worker.cmd 和 bsk daemon 正在运行"), "error");
     } catch (err) {
       toast("提交失败：" + err.message, "error");
     } finally {
