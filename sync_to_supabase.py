@@ -105,7 +105,7 @@ def _sync_keywords(base, key, domain, keywords):
         pass
 
 
-def _site_sync(conn, base, key, domain, full):
+def _site_sync(conn, base, key, domain):
     r = conn.execute("SELECT * FROM sites WHERE domain=?", (domain,)).fetchone()
     if not r:
         return False
@@ -118,18 +118,31 @@ def _site_sync(conn, base, key, domain, full):
         "social_share": r.get("social_share"),
         "referral_share": r.get("referral_share"),
         "paid_share": r.get("paid_share"),
+        "notes": r.get("notes") or "",
+        "tags": r.get("tags") or "",
+        "status": r.get("status") or "todo",
         "aitdk_updated_at": r.get("aitdk_updated_at"),
-        # first_seen_at/created_at 是 NOT NULL 且无默认值，partial upsert 也必须带上
+        # first_seen_at/created_at 是 NOT NULL 且无默认值
         "first_seen_at": r.get("first_seen_at") or "",
         "created_at": r.get("created_at") or "",
         "updated_at": r.get("updated_at") or "",
     }
-    if full:
-        row.update({
-            "notes": r.get("notes") or "", "tags": r.get("tags") or "",
-            "status": r.get("status") or "todo",
-        })
     _rest_upsert(base, key, "sites", [row], "domain")
+
+    meta = conn.execute("SELECT * FROM domain_meta WHERE domain=?", (domain,)).fetchone()
+    if meta:
+        m = dict(meta)
+        _rest_upsert(base, key, "domain_meta", [{
+            "domain": domain,
+            "registration_date": m.get("registration_date"),
+            "registrar": m.get("registrar"),
+            "rdap_status": m.get("rdap_status") or "pending",
+            "rdap_error": m.get("rdap_error"),
+            "rdap_raw_json": _json(m.get("rdap_raw_json"), None),
+            "fetched_at": m.get("fetched_at"),
+            "manual_registration_date": m.get("manual_registration_date"),
+            "updated_at": m.get("updated_at") or "",
+        }], "domain")
 
     site_id = r["id"]
     keywords = []
@@ -187,9 +200,84 @@ def sync_domain(domain: str) -> dict:
     if r and not _local_is_newer(local.get("updated_at"), r.get("updated_at")):
         conn.close()
         return {"ok": True, "synced": 0, "skipped": "remote newer"}
-    _site_sync(conn, base, key, domain, full=(domain not in remote))
+    _site_sync(conn, base, key, domain)
     conn.close()
     return {"ok": True, "synced": 1}
+
+
+def sync_meta(domain: str) -> dict:
+    """同步单个域名的注册日期/RDAP 信息。"""
+    base, key = _config()
+    if not base or not key:
+        return {"ok": False, "error": "Supabase 未配置"}
+    conn = db.connect()
+    m = conn.execute("SELECT * FROM domain_meta WHERE domain=?", (domain,)).fetchone()
+    conn.close()
+    if not m:
+        return {"ok": True, "synced": 0}
+    m = dict(m)
+    _rest_upsert(base, key, "domain_meta", [{
+        "domain": domain,
+        "registration_date": m.get("registration_date"),
+        "registrar": m.get("registrar"),
+        "rdap_status": m.get("rdap_status") or "pending",
+        "rdap_error": m.get("rdap_error"),
+        "rdap_raw_json": _json(m.get("rdap_raw_json"), None),
+        "fetched_at": m.get("fetched_at"),
+        "manual_registration_date": m.get("manual_registration_date"),
+        "updated_at": m.get("updated_at") or "",
+    }], "domain")
+    return {"ok": True, "synced": 1}
+
+
+def sync_product(ph_key: str) -> dict:
+    """同步单个产品（本地修正真实网址后）。"""
+    base, key = _config()
+    if not base or not key:
+        return {"ok": False, "error": "Supabase 未配置"}
+    conn = db.connect()
+    rows = [p for p in _product_rows(conn) if p["ph_key"] == ph_key]
+    conn.close()
+    if not rows:
+        return {"ok": True, "synced": 0}
+    _rest_upsert(base, key, "products", rows, "ph_key")
+    return {"ok": True, "synced": 1}
+
+
+def sync_settings() -> dict:
+    """把本机 config.json 推到 Supabase（线上只读展示用）。"""
+    base, key = _config()
+    if not base or not key:
+        return {"ok": False, "error": "Supabase 未配置"}
+    cfg = config.load_config()
+    row = {
+        "key": "config",
+        "value": json.dumps(cfg, ensure_ascii=False),
+        "updated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+    }
+    _rest_upsert(base, key, "settings", [row], "key")
+    return {"ok": True, "synced": 1}
+
+
+def delete_remote_domain(domain: str) -> dict:
+    """本机删除站点后，同步删除 Supabase 对应记录。"""
+    base, key = _config()
+    if not base or not key:
+        return {"ok": False, "error": "Supabase 未配置"}
+    domain = (domain or "").strip().lower()
+    if not domain:
+        return {"ok": False, "error": "domain 为空"}
+    for table in ("sites", "domain_meta"):
+        req = urllib.request.Request(
+            f"{base}/rest/v1/{table}?domain=eq.{urllib.parse.quote(domain)}",
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            method="DELETE",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=30).read()
+        except Exception:
+            pass
+    return {"ok": True, "domain": domain}
 
 
 def sync_all() -> dict:
@@ -209,46 +297,29 @@ def sync_all() -> dict:
             base, key, "products?select=ph_key,resolve_status&resolve_status=eq.manual")
     }
 
-    counts = {"products": 0, "sites": 0, "domain_meta": 0, "skipped_products": 0}
+    counts = {"products": 0, "sites": 0, "domain_meta": 0, "settings": 0,
+              "skipped_products": 0}
 
     products = [p for p in _product_rows(conn) if p["ph_key"] not in manual_products]
     counts["skipped_products"] = len(manual_products)
     if products:
         counts["products"] = _rest_upsert(base, key, "products", products, "ph_key")
 
-    synced_domains = set()
+    synced = 0
     for s in [dict(r) for r in conn.execute("SELECT * FROM sites")]:
         domain = s["domain"]
         remote = remote_sites.get(domain)
         if remote and not _local_is_newer(s.get("updated_at"), remote.get("updated_at")):
             continue
-        _site_sync(conn, base, key, domain, full=(domain not in remote_sites))
-        synced_domains.add(domain)
-        counts["sites"] += 1
+        _site_sync(conn, base, key, domain)
+        synced += 1
+    counts["sites"] = synced
 
     meta_rows = []
     for m in [dict(r) for r in conn.execute("SELECT * FROM domain_meta")]:
         domain = m["domain"]
         remote = remote_meta.get(domain)
-        if remote:
-            # 线上手动注册日期优先；本地只补有注册日期的成功结果
-            if remote.get("manual_registration_date") or not m.get("registration_date"):
-                continue
-            if not _local_is_newer(m.get("updated_at"), remote.get("updated_at")):
-                continue
-            meta_rows.append({
-                "domain": domain,
-                "registration_date": m.get("registration_date"),
-                "registrar": m.get("registrar"),
-                "rdap_status": m.get("rdap_status") or "ok",
-                "rdap_error": m.get("rdap_error"),
-                "rdap_raw_json": _json(m.get("rdap_raw_json"), None),
-                "fetched_at": m.get("fetched_at"),
-                "updated_at": m.get("updated_at") or "",
-            })
-            continue
-        # 只同步远端已有站点或本次刚写入的站点，避免外键/脏数据
-        if domain not in remote_sites and domain not in synced_domains:
+        if remote and not _local_is_newer(m.get("updated_at"), remote.get("updated_at")):
             continue
         meta_rows.append({
             "domain": domain,
@@ -263,6 +334,11 @@ def sync_all() -> dict:
         })
     if meta_rows:
         counts["domain_meta"] = _rest_upsert(base, key, "domain_meta", meta_rows, "domain")
+
+    try:
+        counts["settings"] = sync_settings().get("synced", 0)
+    except Exception as exc:
+        counts["settings_error"] = f"{type(exc).__name__}: {exc}"
 
     conn.close()
     return {"ok": True, **counts}

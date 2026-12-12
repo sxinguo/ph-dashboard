@@ -440,6 +440,7 @@ npx vercel deploy --prod
 
 ### 12.3 本机 → Supabase 同步
 
+- 本机是唯一编辑入口；本机保存/删除/改设置后会立即尝试同步到 Supabase，失败只记日志，不影响本地使用。
 - `pipeline.py daily` / `resolve` 结束后自动调用 `sync_to_supabase.sync_all()`。
 - `traffic_cv.fetch_and_save()` 保存后自动调用 `sync_domain(domain)`。
 - 也可手动：
@@ -449,14 +450,16 @@ python.cmd sync_to_supabase.py
 python.cmd sync_to_supabase.py basebros.com
 ```
 
-合并规则（避免覆盖线上手工数据）：
+同步规则（线上只读，本地为准）：
 
 | 数据 | 规则 |
 |---|---|
-| products | 本地为准；线上 `resolve_status='manual'` 的产品跳过，保留线上修正 |
-| sites | 仅当本地 `updated_at` 晚于远端才写；已有站点只更新指标，不覆盖线上备注/标签/状态 |
-| domain_meta | 只补远端不存在的域名，不覆盖线上手动注册日期 |
+| products | 本地为准；线上遗留的 `resolve_status='manual'` 产品跳过 |
+| sites | 本地 `updated_at` 更新时整行覆盖，备注/标签/状态也以本地为准 |
+| domain_meta | 本地较新时整行覆盖，包含手动注册日期 |
+| settings | 本机 `config.json` 同步为线上配置 |
 | keywords / snapshots | 跟随被同步的站点；关键词先 upsert，再删除本地已不存在的旧词 |
+| 删除站点 | 本机删除后同步删除线上 `sites` / `domain_meta`，关键词/快照级联删除 |
 
 ### 12.4 线上只读 / 本机编辑
 

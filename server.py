@@ -161,6 +161,19 @@ def translate_batch(texts: list) -> tuple:
     return translations, failed
 
 
+def sync_supabase(action: str, *args):
+    """本地写操作后尽力同步到 Supabase；失败只记日志，不影响本地使用。"""
+    try:
+        import sync_to_supabase
+        result = getattr(sync_to_supabase, action)(*args)
+        if isinstance(result, dict) and not result.get("ok"):
+            log_line(f"Supabase sync skipped: {result.get('error')}")
+        return result
+    except Exception as exc:
+        log_line(f"Supabase sync warning: {type(exc).__name__}: {exc}")
+        return None
+
+
 def latest_log_path() -> Path:
     job = db.get_job()
     if job and job.get("log_path"):
@@ -367,6 +380,7 @@ class Handler(BaseHTTPRequestHandler):
                 domain = (body.get("domain") or "").strip()
                 detail = db.upsert_site(domain, body)
                 build_data.build_and_write()
+                sync_supabase("sync_domain", domain)
                 return self._json({"ok": True, "detail": detail})
             if path == "/api/site/delete":
                 domain = (body.get("domain") or "").strip()
@@ -375,6 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not db.delete_site(domain):
                     return self._error(404, "站点不存在")
                 build_data.build_and_write()
+                sync_supabase("delete_remote_domain", domain)
                 return self._json({"ok": True, "domain": domain})
             if path == "/api/candidate":
                 ph_key = (body.get("ph_key") or "").strip()
@@ -390,6 +405,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "没有可注册域名")
                 detail = db.set_site_status(domain, "candidate")
                 build_data.build_and_write()
+                sync_supabase("sync_domain", domain)
                 return self._json({"ok": True, "domain": domain, "detail": detail})
             if path == "/api/traffic":
                 domain = (body.get("domain") or "").strip()
@@ -410,10 +426,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "ph_key 不能为空")
                 result = resolve_bsk.manual_resolve(ph_key, value)
                 build_data.build_and_write()
+                sync_supabase("sync_product", ph_key)
                 return self._json({"ok": True, "result": result})
             if path == "/api/settings":
                 saved = config.save_config(body)
                 build_data.build_and_write()
+                sync_supabase("sync_settings")
                 return self._json({"ok": True, "settings": saved})
             if path == "/api/translate":
                 texts = body.get("texts")
@@ -454,6 +472,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "domain 不能为空")
                 result = rdap_lookup.lookup_domain(domain)
                 build_data.build_and_write()
+                sync_supabase("sync_meta", domain)
                 return self._json({"ok": True, "result": result})
             return self._error(404, "not found")
         except ValueError as exc:
