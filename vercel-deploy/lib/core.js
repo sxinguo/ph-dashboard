@@ -791,13 +791,54 @@ function cleanTranslation(text) {
   return String(text || '').replace(/[​‌‍﻿]/g, '').trim();
 }
 
-async function googleTranslate(text) {
-  const q = encodeURIComponent(String(text || '').slice(0, 480));
-  const res = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${q}`);
-  if (!res.ok) return '';
-  const data = await res.json();
+const TRANSLATE_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'Accept': 'application/json,text/plain,*/*',
+  'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8',
+  'Referer': 'https://translate.google.com/',
+};
+
+function parseGoogleSingle(data) {
   const segs = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
   return cleanTranslation(segs.map((s) => (Array.isArray(s) && typeof s[0] === 'string' ? s[0] : '')).join(''));
+}
+
+function parseGoogleBatch(data) {
+  if (!Array.isArray(data) || !data.length) return '';
+  const first = data[0];
+  if (Array.isArray(first)) {
+    if (Array.isArray(first[0])) {
+      return cleanTranslation(first.map((x) => (Array.isArray(x) && typeof x[0] === 'string' ? x[0] : '')).join(''));
+    }
+    return cleanTranslation(typeof first[0] === 'string' ? first[0] : '');
+  }
+  return cleanTranslation(typeof first === 'string' ? first : '');
+}
+
+async function googleTranslate(text) {
+  const q = encodeURIComponent(String(text || '').slice(0, 480));
+  const candidates = [
+    { url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${q}`, batch: false },
+    { url: `https://translate.google.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${q}`, batch: false },
+    { url: `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=zh-CN&q=${q}`, batch: true },
+    { url: `https://translate.googleapis.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=zh-CN&q=${q}`, batch: true },
+  ];
+  for (const item of candidates) {
+    try {
+      const res = await fetch(item.url, {
+        headers: TRANSLATE_HEADERS,
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const out = item.batch ? parseGoogleBatch(data) : parseGoogleSingle(data);
+      if (out) return out;
+    } catch (e) {
+      // try next endpoint
+    }
+  }
+  return '';
 }
 
 async function translateTexts(texts) {
@@ -806,9 +847,15 @@ async function translateTexts(texts) {
   const existing = await select('translations', 'select=*');
   const cache = new Map((existing || []).map((r) => [r.source_text, r.translated_text]));
   const todo = clean.filter((t) => !cache.has(t));
-  const results = await Promise.all(todo.map(async (t) => {
-    try { return [t, await googleTranslate(t)]; } catch (e) { return [t, '']; }
-  }));
+  const results = [];
+  for (let i = 0; i < todo.length; i += 4) {
+    const chunk = todo.slice(i, i + 4);
+    const part = await Promise.all(chunk.map(async (t) => {
+      try { return [t, await googleTranslate(t)]; } catch (e) { return [t, '']; }
+    }));
+    results.push(...part);
+    if (i + 4 < todo.length) await new Promise((resolve) => setTimeout(resolve, 120));
+  }
   const ts = nowIso();
   const rows = [];
   for (const [text, zh] of results) {

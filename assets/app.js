@@ -483,7 +483,8 @@
       tr.appendChild(el("td", {},
         zh ? el("div", { class: "zh-tagline", text: zh }) : null,
         p.tagline ? el("div", { class: "orig-tagline", text: p.tagline }) : null,
-        !zh && p.tagline ? el("div", { class: "zh-loading", text: "翻译中…" }) : null,
+        !zh && p.tagline && !zhFailed.has((p.tagline || "").trim())
+          ? el("div", { class: "zh-loading", text: "翻译中…" }) : null,
         !p.tagline ? "—" : null
       ));
       tr.appendChild(el("td", {},
