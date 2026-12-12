@@ -385,10 +385,13 @@
       tr.appendChild(badges);
       tr.appendChild(el("td", {}, statusPill(c.status)));
       tr.appendChild(el("td", {}, el("div", { class: "row-actions" },
-        state.online ? null : el("button", {
+        state.online ? el("button", {
+          class: "link-btn", text: "抓取 AITDK",
+          onclick: (e) => { e.stopPropagation(); requestOnlineTraffic(c.domain, e.currentTarget); },
+        }) : state.serverMode ? el("button", {
           class: "link-btn", text: "抓取 AITDK",
           onclick: (e) => { e.stopPropagation(); fetchTraffic(c.domain, e.currentTarget); },
-        }),
+        }) : null,
         el("button", {
           class: "link-btn", text: "录入",
           onclick: (e) => { e.stopPropagation(); openDrawer(c.domain); },
@@ -1012,17 +1015,20 @@
     const links = el("div", { class: "link-row" },
       siteUrl ? el("a", { href: siteUrl, target: "_blank", rel: "noreferrer", text: "打开官网 ↗" }) : null,
       el("button", { class: "link-btn", text: "复制域名", onclick: () => copyText(domain) }),
-      state.online ? null : el("button", {
+      state.online ? el("button", {
+        class: "link-btn", text: "请求本机抓取 AITDK",
+        onclick: (e) => { e.stopPropagation(); requestOnlineTraffic(domain, e.currentTarget); },
+      }) : state.serverMode ? el("button", {
         class: "link-btn", text: "自动抓取 AITDK 数据",
         onclick: (e) => { e.stopPropagation(); fetchTraffic(domain, e.currentTarget); },
-      }),
+      }) : null,
       el("a", { href: "https://aitdk.com/", target: "_blank", rel: "noreferrer", text: "打开 AITDK ↗" }),
       product.ph_url ? el("a", { href: product.ph_url, target: "_blank", rel: "noreferrer", text: "PH 页面 ↗" }) : null,
       el("button", { class: "link-btn danger", text: "删除站点", onclick: () => deleteCandidate(domain) })
     );
     body.appendChild(el("div", { class: "drawer-section" }, links,
       el("div", { class: "hint", text: state.online
-        ? "线上可以直接录入/修改 AITDK 数据；官网解析、traffic.cv 自动抓取请在本机执行。"
+        ? "线上点“抓取 AITDK”会把任务排队到本机：需要本机开机并运行 start_traffic_worker.cmd + bsk daemon。也可以直接在下面手动录入。"
         : "打开官网后，点浏览器里的 AITDK 扩展（默认 Alt+D），把月访问/搜索占比/直访占比/关键词填到下面。" })
     ));
 
@@ -1244,8 +1250,57 @@
     }
   }
 
+  async function requestOnlineTraffic(domain, btn) {
+    if (!state.online) return fetchTraffic(domain, btn);
+    const original = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "提交中…";
+    }
+    try {
+      const res = await api("/api/traffic-request", {
+        method: "POST",
+        body: JSON.stringify({ domain }),
+      });
+      toast(res.existed ? "已有抓取任务在排队，本机处理中…" : "已提交，等待本机 worker 抓取…", "ok");
+      if (btn) btn.textContent = "排队中…";
+      for (let i = 0; i < 90; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        let latest = null;
+        try {
+          const st = await api(`/api/traffic-request?domain=${encodeURIComponent(domain)}`);
+          latest = st.request;
+        } catch (e) {
+          continue;
+        }
+        if (!latest) continue;
+        if (latest.status === "done") {
+          toast("AITDK 已抓取完成", "ok");
+          await refresh();
+          switchTab("candidates", false);
+          highlightCandidate(domain);
+          if (!$("drawer").hidden && state.selected === domain) openDrawer(domain);
+          return;
+        }
+        if (latest.status === "error") {
+          toast("抓取失败：" + (latest.error || "本机 worker 报错"), "error");
+          return;
+        }
+        if (btn) btn.textContent = latest.status === "claimed" ? "本机抓取中…" : "排队中…";
+      }
+      toast("已提交，但等待超时。请确认本机 start_traffic_worker.cmd 和 bsk daemon 正在运行", "error");
+    } catch (err) {
+      toast("提交失败：" + err.message, "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = original || "抓取 AITDK";
+      }
+    }
+  }
+
   async function fetchTraffic(domain, btn) {
-    if (!state.serverMode) return toast("只读模式不能抓取", "error");
+    if (!state.serverMode) return toast("只读模式不能抓取：请先运行 start_server.cmd 后刷新页面", "error");
     if (state.online) return toast("线上环境请在本机执行 AITDK 抓取", "error");
     const original = btn ? btn.textContent : "";
     if (btn) {
@@ -1266,7 +1321,11 @@
         openDrawer(savedDomain);
       }
     } catch (err) {
-      toast("抓取失败：" + err.message, "error");
+      const msg = String((err && err.message) || err);
+      const friendly = /Failed to fetch|NetworkError|Load failed|network/i.test(msg)
+        ? "无法连接本地服务（127.0.0.1:8787）。请先运行 start_server.cmd 并保持窗口打开，然后刷新页面"
+        : msg;
+      toast("抓取失败：" + friendly, "error");
     } finally {
       if (btn) {
         btn.disabled = false;

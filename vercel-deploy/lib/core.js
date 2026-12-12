@@ -820,8 +820,48 @@ async function translateTexts(texts) {
   return { translations, failed: clean.filter((t) => !cache.has(t)) };
 }
 
+function normalizeTrafficDomain(domain) {
+  const value = String(domain || '').trim().toLowerCase();
+  if (!value) throw new Error('域名不能为空');
+  const reg = registrableDomain(hostOf(value));
+  if (!reg || !/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(reg)) throw new Error('域名不合法');
+  return reg;
+}
+
+async function requestTraffic(domain) {
+  const value = normalizeTrafficDomain(domain);
+  const activeQuery =
+    `domain=eq.${eq(value)}&status=in.(pending,claimed)&select=id,domain,status,requested_at,claimed_at&order=id.desc&limit=1`;
+  const active = await select('fetch_requests', activeQuery);
+  if (active.length) return { domain: value, request: active[0], existed: true };
+  try {
+    const rows = await rest('fetch_requests', {
+      method: 'POST',
+      body: [{ domain: value, status: 'pending', requested_by: 'online' }],
+      prefer: 'return=representation',
+    });
+    return { domain: value, request: rows[0], existed: false };
+  } catch (err) {
+    if (/duplicate|23505|409|conflict/i.test(String(err.message))) {
+      const again = await select('fetch_requests', activeQuery);
+      if (again.length) return { domain: value, request: again[0], existed: true };
+    }
+    throw err;
+  }
+}
+
+async function getTrafficRequest(domain) {
+  const value = normalizeTrafficDomain(domain);
+  const rows = await select(
+    'fetch_requests',
+    `domain=eq.${eq(value)}&select=*&order=id.desc&limit=1`
+  );
+  return rows[0] || null;
+}
+
 module.exports = {
   buildState, getSiteDetail, saveSite, deleteSite, addCandidate, setProductDomain,
   getSettings, saveSettings, listJobs, refreshRdap, translateTexts,
+  requestTraffic, getTrafficRequest,
   evaluate, registrableDomain, parseKeywords, keywordsToText,
 };
